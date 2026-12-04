@@ -21,20 +21,9 @@ Full-stack web app that analyses a photo and enhances it with a **hybrid pipelin
 
 ## Pipeline
 
-```mermaid
-flowchart LR
-    A[Upload] --> B[Quality analysis<br/>blur · noise · exposure · faces]
-    B --> C{Upscale plan<br/>size + blur}
-    C -->|small / blurry| D[Real-ESRGAN<br/>compact x4v3]
-    C -->|clear 641–1200 px| E[Lanczos 1.25x]
-    C -->|> 1200 px| F[Keep size]
-    D --> G[GFPGAN v1.4<br/>face restoration]
-    E --> G
-    F --> G
-    G --> H[U²-Net<br/>person mask]
-    H --> I[Region-aware finishing<br/>structure-protected smoothing ·<br/>background detail · exposure · face clarity]
-    I --> J[Result + PostgreSQL record]
-```
+<p align="center">
+  <img src="docs/pipeline.png" alt="Visionexa pipeline" width="900" />
+</p>
 
 ### Segmentation: old vs new
 
