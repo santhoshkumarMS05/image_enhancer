@@ -78,13 +78,16 @@ export default function ImageComparison({ originalUrl, enhancedUrl, filename, en
       </div>
 
       <div className="w-full relative">
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full max-w-3xl bg-accent/20 rounded-full blur-[100px] -z-10 animate-pulse-glow" />
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full max-w-3xl -z-10 pointer-events-none"
+             style={{ background: 'radial-gradient(closest-side, rgba(236,72,153,0.15), transparent)' }} />
         
         <BeforeAfterSlider 
           beforeImage={originalUrl}
           afterImage={enhancedUrl}
           className="w-full max-w-5xl mx-auto shadow-[0_0_40px_rgba(var(--accent),0.15)] bg-black/40"
           imageClass="h-auto object-contain max-h-[70vh]"
+          showResolution
+          eager
         />
       </div>
     </motion.div>

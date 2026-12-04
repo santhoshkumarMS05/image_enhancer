@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import BeforeAfterSlider from './BeforeAfterSlider';
 import { UploadCloud, Zap, Download, RefreshCw } from 'lucide-react';
-import hero2 from '../assets/hero2.jpg';
+import hero2 from '../assets/hero2.webp';
 
 const steps = [
   { id: 1, title: 'Upload Image', desc: 'Drag & drop or select an image from your device.', icon: <UploadCloud className="w-5 h-5" /> },
@@ -21,15 +21,12 @@ export default function InteractiveDemo() {
           
           {/* Left Side - Comparison Slider */}
           <motion.div 
-            initial={{ opacity: 0, x: -30 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true }}
             className="w-full lg:w-1/2 relative"
           >
             <div className="glass-panel p-2 rounded-2xl overflow-hidden shadow-2xl">
               <BeforeAfterSlider 
                 image={hero2} 
-                filterClass="blur-[10px] saturate-50 contrast-[1.2]" 
+                filterClass="blur-[2.5px] saturate-[0.8]" 
                 className="w-full aspect-[4/3]"
                 autoPlay={true}
               />
@@ -40,7 +37,7 @@ export default function InteractiveDemo() {
           <div className="w-full lg:w-1/2">
             <h2 className="text-3xl font-bold text-foreground mb-6">How It Works</h2>
             <p className="text-muted-foreground mb-4">
-              Transforming your images is completely automated. Just upload, and let our deep learning models do the heavy lifting in seconds. 
+              Transforming your images is completely automated. Just upload, and let the deep learning models do the heavy lifting, all on your own CPU. 
               The slider to the left demonstrates the dramatic difference before and after our AI applies smart noise reduction and detail recovery.
             </p>
             <p className="text-sm font-semibold text-accent mb-10 bg-accent/10 inline-block px-3 py-1 rounded-full">

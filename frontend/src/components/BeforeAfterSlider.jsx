@@ -4,16 +4,19 @@ import { MoveHorizontal } from 'lucide-react';
 
 export default function BeforeAfterSlider({ 
   image, 
-  filterClass = "blur-[6px] contrast-[1.1] brightness-[0.9]", 
+  filterClass = "blur-[2px] brightness-[0.95]", 
   autoPlay = false,
   className = "",
   beforeImage,
   afterImage,
   imageClass = "h-full object-cover",
   originalW,
-  originalH
+  originalH,
+  initialPosition = 50,
+  eager = false,
+  showResolution = false
 }) {
-  const [position, setPosition] = useState(autoPlay ? 50 : 25);
+  const [position, setPosition] = useState(autoPlay ? 50 : initialPosition);
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -71,23 +74,26 @@ export default function BeforeAfterSlider({
     return () => observer.disconnect();
   }, []);
 
-  // Auto-play animation logic
+  // Auto-play: drives the DOM directly (no React re-render per frame) and
+  // only runs while the slider is on screen.
+  const clipRef = useRef(null);
+  const lineRef = useRef(null);
   useEffect(() => {
-    if (!autoPlay) return;
-    
-    let animationFrameId;
-    let startTime = Date.now();
-    
-    const animate = () => {
-      const elapsed = Date.now() - startTime;
-      // Faster and smoother animation (divided by 800 instead of 2000)
-      const newPos = 50 + Math.sin(elapsed / 800) * 45;
-      setPosition(newPos);
-      animationFrameId = requestAnimationFrame(animate);
+    if (!autoPlay || !containerRef.current) return;
+    let frame = null;
+    const start = performance.now();
+    const tick = (now) => {
+      const pos = 50 + Math.sin((now - start) / 800) * 45;
+      if (clipRef.current) clipRef.current.style.width = `${pos}%`;
+      if (lineRef.current) lineRef.current.style.left = `${pos}%`;
+      frame = requestAnimationFrame(tick);
     };
-    
-    animationFrameId = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animationFrameId);
+    const io = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting && frame === null) frame = requestAnimationFrame(tick);
+      if (!entry.isIntersecting && frame !== null) { cancelAnimationFrame(frame); frame = null; }
+    });
+    io.observe(containerRef.current);
+    return () => { io.disconnect(); if (frame !== null) cancelAnimationFrame(frame); };
   }, [autoPlay]);
 
   const handlePointerDown = (e) => {
@@ -161,14 +167,17 @@ export default function BeforeAfterSlider({
         src={afterImage || image} 
         alt={afterImage ? 'After enhancement' : 'Enhanced image'}
         className={`w-full block pointer-events-none ${imageClass}`}
+        loading={eager ? 'eager' : 'lazy'}
+        decoding="async"
         onLoad={handleAfterLoad}
       />
       
-      <div className="absolute top-4 right-4 bg-accent/90 backdrop-blur-md text-white text-xs font-bold px-3 py-1.5 rounded-full z-0 pointer-events-none shadow-lg">
+      <div className="absolute top-4 right-4 bg-accent/90 text-white text-xs font-bold px-3 py-1.5 rounded-full z-0 pointer-events-none shadow-lg">
         After
       </div>
 
       <div 
+        ref={clipRef}
         className="absolute top-0 left-0 h-full overflow-hidden z-10"
         style={{ width: `${position}%` }}
       >
@@ -177,17 +186,20 @@ export default function BeforeAfterSlider({
           alt={beforeImage ? 'Before enhancement' : 'Original image'}
           className={`absolute top-0 left-0 h-full max-w-none pointer-events-none ${beforeImage ? '' : filterClass} ${imageClass}`}
           style={{ width: containerWidth ? `${containerWidth}px` : '100vw' }}
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
           onLoad={handleBeforeLoad}
         />
         <div className="absolute inset-0 bg-black/10 mix-blend-overlay pointer-events-none" />
         
-        <div className="absolute top-4 left-4 bg-black/60 backdrop-blur-md text-white text-xs font-bold px-3 py-1.5 rounded-full pointer-events-none shadow-lg whitespace-nowrap">
+        <div className="absolute top-4 left-4 bg-black/60 text-white text-xs font-bold px-3 py-1.5 rounded-full pointer-events-none shadow-lg whitespace-nowrap">
           Before
         </div>
       </div>
 
       {/* Slider Line & Handle */}
       <div 
+        ref={lineRef}
         className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_10px_rgba(255,255,255,0.5)] z-20 pointer-events-none flex items-center justify-center"
         style={{ left: `${position}%`, transform: 'translateX(-50%)' }}
       >
@@ -198,17 +210,9 @@ export default function BeforeAfterSlider({
         )}
       </div>
 
-      {/* NEW: Left Bottom Clarity Badge */}
-      {!autoPlay && imgDimensions.originalW > 0 && (
-        <div className="absolute bottom-4 left-4 bg-black/60 backdrop-blur-md border border-white/10 text-white text-xs font-medium py-1.5 px-3 rounded-full pointer-events-none shadow-lg z-20 flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Clarity: <strong className="text-emerald-400 font-bold">+{Math.round(((imgDimensions.enhancedW - imgDimensions.originalW) / imgDimensions.originalW) * 100) || 100}%</strong></span>
-        </div>
-      )}
-
-      {/* NEW: Right Bottom Resolution Badge */}
-      {!autoPlay && imgDimensions.enhancedW > 0 && (
-        <div className="absolute bottom-4 right-4 bg-accent/90 backdrop-blur-md text-white text-xs font-bold px-3 py-1.5 rounded-full z-20 pointer-events-none shadow-lg border border-accent-light/10 flex items-center gap-1.5">
+      {/* Resolution badge — only for real results */}
+      {showResolution && imgDimensions.enhancedW > 0 && (
+        <div className="absolute bottom-4 right-4 bg-accent/90 text-white text-xs font-bold px-3 py-1.5 rounded-full z-20 pointer-events-none shadow-lg border border-accent-light/10 flex items-center gap-1.5">
           <svg className="w-3.5 h-3.5 text-accent-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
             <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75v4.5m0-4.5h-4.5m4.5 0L15 9m5.25 11.25v-4.5m0 4.5h-4.5m4.5 0L15 15" />
           </svg>

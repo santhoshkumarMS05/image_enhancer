@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import BeforeAfterSlider from './BeforeAfterSlider';
-import hero1 from '../assets/hero1.jpg';
+import hero1 from '../assets/hero1.webp';
 
 export default function HeroSection({ apiBase, onSuccess, token }) {
   return (
@@ -11,8 +11,6 @@ export default function HeroSection({ apiBase, onSuccess, token }) {
           
           {/* Left Side: Copy */}
           <motion.div 
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.8, ease: "easeOut" }}
             className="w-full lg:w-1/2 text-center lg:text-left pt-10"
           >
@@ -21,7 +19,7 @@ export default function HeroSection({ apiBase, onSuccess, token }) {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-accent"></span>
               </span>
-              v2.0 Neural Engine Live
+              Real-ESRGAN · GFPGAN · U²-Net
             </div>
             
             <h1 className="text-5xl md:text-6xl lg:text-7xl font-extrabold text-foreground tracking-tight leading-[1.1] mb-6">
@@ -32,7 +30,7 @@ export default function HeroSection({ apiBase, onSuccess, token }) {
             </h1>
             
             <p className="text-lg md:text-xl text-muted-foreground mb-10 max-w-2xl mx-auto lg:mx-0 leading-relaxed">
-              Restore clarity, remove noise, and upscale your photos instantly. Join professionals using our deep learning models to bring details back to life.
+              Upscale low-quality photos, restore faces and clean up noise with deep-learning models that run fully on your machine. No cloud, no API keys.
             </p>
             
             <div className="flex flex-col sm:flex-row items-center gap-4 justify-center lg:justify-start">
@@ -57,20 +55,21 @@ export default function HeroSection({ apiBase, onSuccess, token }) {
 
           {/* Right Side: Upload Box */}
           <motion.div 
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
             transition={{ duration: 0.8, ease: "easeOut", delay: 0.2 }}
             className="w-full lg:w-1/2 relative z-20"
           >
             {/* Decorative blobs behind upload box */}
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-full h-full max-w-md bg-accent/30 rounded-full blur-[100px] -z-10 animate-pulse-glow" />
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] -z-10 pointer-events-none"
+                 style={{ background: 'radial-gradient(closest-side, rgba(236,72,153,0.22), transparent)' }} />
             
             <div className="w-full">
               <BeforeAfterSlider 
                 image={hero1} 
-                filterClass="blur-[8px] contrast-125 sepia-[0.3]" 
+                filterClass="blur-[2px] contrast-[1.05] sepia-[0.15]" 
                 className="w-full aspect-[4/3] max-w-2xl mx-auto lg:ml-auto shadow-accent/20"
                 autoPlay={false}
+                initialPosition={50}
+                eager
               />
             </div>
           </motion.div>

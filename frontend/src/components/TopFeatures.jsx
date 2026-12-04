@@ -5,36 +5,23 @@ import { Sparkles, Image as ImageIcon, Zap } from 'lucide-react';
 const features = [
   {
     icon: <Sparkles className="w-6 h-6" />,
-    title: "4x AI Upscale",
-    description: "Instantly upscale images up to 400% without losing quality. Perfect for printing and large displays.",
+    title: "AI Super-Resolution",
+    description: "Real-ESRGAN upscales small or blurry photos up to 2×, choosing the scale from image size and blur. Clear photos keep their real detail.",
     color: "from-pink-500 to-purple-500"
   },
   {
     icon: <ImageIcon className="w-6 h-6" />,
-    title: "AI Photo Enhancement",
-    description: "Automatically correct lighting, colors, and contrast for a professional studio look in seconds.",
+    title: "Face Restoration",
+    description: "GFPGAN rebuilds eyes, brows, lips and skin detail on every face, while keeping the original identity and colours.",
     color: "from-blue-500 to-cyan-500"
   },
   {
     icon: <Zap className="w-6 h-6" />,
-    title: "Noise Reduction",
-    description: "Remove grain and camera noise from low-light photos while preserving crisp details.",
+    title: "Smart Person Masking",
+    description: "U²-Net separates the person from the background, so skin, clothes and background each get the right treatment.",
     color: "from-emerald-500 to-teal-500"
   }
 ];
-
-const containerVariants = {
-  hidden: { opacity: 0 },
-  visible: { 
-    opacity: 1,
-    transition: { staggerChildren: 0.15, delayChildren: 0.2 }
-  }
-};
-
-const itemVariants = {
-  hidden: { opacity: 0, y: 30, scale: 0.95 },
-  visible: { opacity: 1, y: 0, scale: 1, transition: { type: "spring", stiffness: 70, damping: 15 } }
-};
 
 export default function TopFeatures() {
   return (
@@ -49,19 +36,14 @@ export default function TopFeatures() {
         </div>
 
         <motion.div 
-          variants={containerVariants}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-100px" }}
           className="grid grid-cols-1 md:grid-cols-3 gap-8"
         >
           {features.map((feat, idx) => (
             <motion.div 
               key={idx}
-              variants={itemVariants}
               className="glass-panel p-8 group relative overflow-hidden shadow-lg hover:shadow-[0_0_30px_rgba(236,72,153,0.3)] border border-card-border hover:border-accent transition-all duration-200 ease-out hover:-translate-y-2 hover:scale-[1.02]"
             >
-              <div className={`absolute -top-10 -right-10 w-40 h-40 bg-gradient-to-br ${feat.color} opacity-10 rounded-full blur-3xl group-hover:opacity-30 transition-opacity duration-300`} />
+              <div className={`absolute -top-10 -right-10 w-40 h-40 bg-gradient-to-br ${feat.color} opacity-10 rounded-full blur-2xl group-hover:opacity-30 transition-opacity duration-300`} />
               
               <div className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${feat.color} flex items-center justify-center text-white shadow-xl mb-6 transform group-hover:scale-110 group-hover:rotate-3 transition-transform duration-200`}>
                 {feat.icon}

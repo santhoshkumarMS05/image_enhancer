@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Activity, Search, Radio, Maximize, Sun, Contrast, Palette, Lightbulb, CheckCircle, Users } from 'lucide-react';
+import { Activity, Search, Radio, Maximize, Sun, Contrast, Palette, Lightbulb, CheckCircle, Users, Cpu, Timer } from 'lucide-react';
 
 function GaugeCard({ label, score, severity, icon: Icon, delay }) {
   const severityMap = {
@@ -91,7 +91,21 @@ function EnhancementBadge({ text, index }) {
   );
 }
 
-export default function AnalysisResults({ analysis, recommendation, recommendations, enhancementsApplied, enhancementMode }) {
+function ModelChip({ label, value }) {
+  return (
+    <div className="flex flex-col px-4 py-3 rounded-xl bg-muted/40 border border-card-border min-w-[150px]">
+      <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</span>
+      <span className="text-sm font-bold text-foreground">{value}</span>
+    </div>
+  );
+}
+
+function fmtSec(ms) {
+  return typeof ms === 'number' ? `${(ms / 1000).toFixed(1)} s` : '—';
+}
+
+export default function AnalysisResults({ analysis, recommendation, recommendations, enhancementsApplied, enhancementMode,
+                                          srModel, segmentation, faceRestoration, facesRestored, timingsMs }) {
   if (!analysis) return null;
   const { blur, noise, resolution, brightness, contrast, color, faces } = analysis;
 
@@ -185,9 +199,43 @@ export default function AnalysisResults({ analysis, recommendation, recommendati
               {faces.count} Face{faces.count > 1 ? 's' : ''} Detected
             </p>
             <p className="text-xs text-muted-foreground">
-              Softer enhancement will be applied to preserve natural facial appearance
+              Faces are restored with GFPGAN and protected from over-smoothing
             </p>
           </div>
+        </motion.div>
+      )}
+
+      {/* AI Models used + processing time */}
+      {srModel && (
+        <motion.div
+          initial={{ opacity: 0, y: 15 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.42 }}
+          className="glass-panel p-5"
+        >
+          <div className="flex items-center gap-2 mb-3">
+            <Cpu className="w-4 h-4 text-accent" />
+            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">AI Models Used</p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <ModelChip label="Upscaled with" value={srModel} />
+            <ModelChip label="Segmentation" value={segmentation || '—'} />
+            <ModelChip
+              label="Face restoration"
+              value={faceRestoration && faceRestoration !== 'None'
+                ? `${faceRestoration} (${facesRestored} face${facesRestored === 1 ? '' : 's'})`
+                : 'None'}
+            />
+            <ModelChip label="Processing time" value={fmtSec(timingsMs?.total)} />
+          </div>
+          {timingsMs && (
+            <div className="flex items-center gap-2 mt-3 text-xs text-muted-foreground">
+              <Timer className="w-3.5 h-3.5" />
+              <span>
+                Analysis {fmtSec(timingsMs.analysis)} · Upscaling {fmtSec(timingsMs.sr)} · Faces {fmtSec(timingsMs.face_restore)} · Segmentation {fmtSec(timingsMs.segmentation)}
+              </span>
+            </div>
+          )}
         </motion.div>
       )}
 

@@ -7,13 +7,15 @@ import psycopg2
 import jwt
 import datetime
 from functools import wraps
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, abort
+from werkzeug.utils import safe_join
 from flask_cors import CORS
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # ── Import the new enhancement engine ────────────────────
 from enhancement_engine import ImageAnalyzer, ImageEnhancer, RecommendationEngine, process_image
+from models import SuperResolver, Segmenter, FaceRestorer
 
 load_dotenv()
 
@@ -22,13 +24,38 @@ CORS(app)
 
 # ── App Config ───────────────────────────────────────────
 app.config['SECRET_KEY'] = os.getenv("JWT_SECRET", "super_secret_jwt_key_12345")
+app.config['MAX_CONTENT_LENGTH'] = 10 * 1024 * 1024   # 10 MB upload limit
+
+# ── ML models: load ONCE at startup, then warm up ────────
+print("[MODELS] Loading Real-ESRGAN, U²-Net and GFPGAN...")
+super_resolver = SuperResolver()
+segmenter = Segmenter()
+face_restorer = FaceRestorer()
+enhancer = ImageEnhancer(super_resolver=super_resolver, segmenter=segmenter,
+                         face_restorer=face_restorer)
+_dummy = np.full((64, 64, 3), 128, dtype=np.uint8)
+super_resolver.upscale(_dummy)
+segmenter.subject_mask(_dummy)
+if face_restorer.available:
+    face_restorer._run_model(np.full((512, 512, 3), 128, dtype=np.uint8))
+print(f"[MODELS] SR: {'Real-ESRGAN (compact)' if super_resolver.available else 'Lanczos fallback'} | "
+      f"Segmentation: {'U²-Net' if segmenter.available else 'Haar fallback'} | "
+      f"Faces: {'GFPGAN v1.4' if face_restorer.available else 'off'}")
+
+
+@app.errorhandler(413)
+def file_too_large(e):
+    return jsonify({"error": "File too large. Maximum upload size is 10 MB."}), 413
 
 # ── Folder configuration ─────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
 ENHANCED_FOLDER = os.path.join(BASE_DIR, "enhanced")
+THUMB_FOLDER = os.path.join(ENHANCED_FOLDER, "thumbs")
+THUMB_MAX_SIDE = 480
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(ENHANCED_FOLDER, exist_ok=True)
+os.makedirs(THUMB_FOLDER, exist_ok=True)
 
 # ── PostgreSQL Configuration ─────────────────────────────
 DB_CONFIG = {
@@ -97,12 +124,12 @@ def create_tables():
         ("faces_detected", "INTEGER DEFAULT 0"),
         ("enhancement_mode", "VARCHAR(20) DEFAULT 'balanced'"),
         ("enhancements_applied", "TEXT"),
+        ("sr_model", "VARCHAR(40)"),
+        ("processing_ms", "INTEGER"),
     ]
+    # IF NOT EXISTS: no exception, so no rollback undoing the CREATE TABLEs above
     for col_name, col_type in new_columns:
-        try:
-            cur.execute(f"ALTER TABLE images ADD COLUMN {col_name} {col_type};")
-        except Exception:
-            conn.rollback()
+        cur.execute(f"ALTER TABLE images ADD COLUMN IF NOT EXISTS {col_name} {col_type};")
 
     conn.commit()
     cur.close()
@@ -252,11 +279,17 @@ def upload_file(current_user_id):
 
         # ── Run the full enhancement pipeline ─────────
         print(f"[ENHANCE] Processing '{filename}' in '{mode}' mode...")
-        result = process_image(original_path, enhanced_path, mode=mode)
+        result = process_image(original_path, enhanced_path, mode=mode, enhancer=enhancer)
         analysis = result["analysis"]
         recommendations = result["recommendations"]
         enhancements = result["enhancements"]
-        print(f"[ENHANCE] Done. {len(enhancements)} enhancements applied.")
+        sr_model = result["sr_model"]
+        segmentation = result["segmentation"]
+        face_restoration = result["face_restoration"]
+        faces_restored = result["faces_restored"]
+        timings_ms = result["timings_ms"]
+        print(f"[ENHANCE] Done. {len(enhancements)} enhancements applied | "
+              f"SR: {sr_model} | Seg: {segmentation} | Faces: {face_restoration} x{faces_restored} | {timings_ms}")
 
         # ── Save to database ──────────────────────────
         conn = get_db_connection()
@@ -274,8 +307,10 @@ def upload_file(current_user_id):
                 faces_detected,
                 enhancement_mode,
                 enhancements_applied,
-                recommendation
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                recommendation,
+                sr_model,
+                processing_ms
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id;
         """, (
             current_user_id,
@@ -292,6 +327,8 @@ def upload_file(current_user_id):
             mode,
             json.dumps(enhancements),
             " • ".join(recommendations),
+            sr_model,
+            int(timings_ms.get("total", 0)),
         ))
         image_id = cur.fetchone()[0]
         conn.commit()
@@ -320,6 +357,11 @@ def upload_file(current_user_id):
                 "recommendations": recommendations,
                 "enhancements_applied": enhancements,
                 "enhancement_mode": mode,
+                "sr_model": sr_model,
+                "segmentation": segmentation,
+                "face_restoration": face_restoration,
+                "faces_restored": faces_restored,
+                "timings_ms": timings_ms,
             }
         })
 
@@ -348,6 +390,7 @@ def list_images(current_user_id):
             record["original_url"] = f"{base_url}uploads/{fname}" if fname else None
             efname = record.get("enhanced_image", "")
             record["enhanced_url"] = f"{base_url}enhanced/{efname}" if efname else None
+            record["thumb_url"] = f"{base_url}thumbs/{efname}" if efname else None
             if record.get("created_at"):
                 record["created_at"] = record["created_at"].isoformat()
             # Parse enhancements_applied from JSON string
@@ -386,6 +429,7 @@ def get_image(current_user_id, image_id):
         record["original_url"] = f"{base_url}uploads/{fname}" if fname else None
         efname = record.get("enhanced_image", "")
         record["enhanced_url"] = f"{base_url}enhanced/{efname}" if efname else None
+        record["thumb_url"] = f"{base_url}thumbs/{efname}" if efname else None
         if record.get("created_at"):
             record["created_at"] = record["created_at"].isoformat()
         if record.get("enhancements_applied"):
@@ -407,9 +451,40 @@ def serve_upload(filename):
 def serve_enhanced(filename):
     return send_from_directory(ENHANCED_FOLDER, filename)
 
+@app.route('/thumbs/<filename>', methods=['GET'])
+def serve_thumb(filename):
+    """Small cached JPEG preview of an enhanced image (History cards)."""
+    src = safe_join(ENHANCED_FOLDER, filename)
+    thumb_name = os.path.splitext(filename)[0] + ".jpg"
+    dst = safe_join(THUMB_FOLDER, thumb_name)
+    if not src or not dst or not os.path.isfile(src):
+        abort(404)
+    if not os.path.isfile(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
+        img = cv2.imread(src)
+        if img is None:
+            abort(404)
+        h, w = img.shape[:2]
+        f = min(1.0, THUMB_MAX_SIDE / max(h, w))
+        if f < 1.0:
+            img = cv2.resize(img, (round(w * f), round(h * f)), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(dst, img, [cv2.IMWRITE_JPEG_QUALITY, 82])
+    resp = send_from_directory(THUMB_FOLDER, thumb_name)
+    resp.headers["Cache-Control"] = "public, max-age=604800"
+    return resp
+
 @app.route('/health', methods=['GET'])
 def health():
-    return jsonify({"status": "running", "auth": "enabled", "engine": "enhancement_engine v1.0"})
+    return jsonify({
+        "status": "running",
+        "auth": "enabled",
+        "engine": "enhancement_engine v4.0",
+        "models": {
+            "super_resolution": "Real-ESRGAN (compact)" if super_resolver.available else "Lanczos fallback",
+            "segmentation": "U²-Net" if segmenter.available else "Haar fallback",
+            "face_restoration": "GFPGAN v1.4" if face_restorer.available else "off",
+        },
+    })
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    # use_reloader=False: the reloader imports this file twice -> models load twice
+    app.run(debug=True, use_reloader=False)

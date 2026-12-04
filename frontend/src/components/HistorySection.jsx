@@ -90,8 +90,10 @@ export default function HistorySection({ images, loading, onRefresh }) {
                 >
                   <div className="relative h-56 bg-black/50 overflow-hidden">
                     <img 
-                      src={img.enhanced_url || img.original_url} 
+                      src={img.thumb_url || img.enhanced_url || img.original_url} 
                       alt={`Enhanced version of ${img.original_image}`}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-4">
@@ -107,11 +109,11 @@ export default function HistorySection({ images, loading, onRefresh }) {
                     </div>
                     
                     <div className="absolute top-3 left-3 flex gap-2">
-                      <span className="px-2 py-1 rounded bg-black/60 backdrop-blur text-[10px] font-bold text-white tracking-wider uppercase border border-white/10">
+                      <span className="px-2 py-1 rounded bg-black/60 text-[10px] font-bold text-white tracking-wider uppercase border border-white/10">
                         {img.resolution_quality === 'High Quality' ? 'HQ' : 'LQ'}
                       </span>
                       {img.blur_label === 'High Blur' && (
-                        <span className="px-2 py-1 rounded bg-orange-500/80 backdrop-blur text-[10px] font-bold text-white tracking-wider uppercase border border-white/10">
+                        <span className="px-2 py-1 rounded bg-orange-500/80 text-[10px] font-bold text-white tracking-wider uppercase border border-white/10">
                           Blur Fixed
                         </span>
                       )}
@@ -137,6 +139,16 @@ export default function HistorySection({ images, loading, onRefresh }) {
                       <div className="flex flex-col">
                         <span className="text-muted-foreground">Noise Level</span>
                         <span className="font-semibold text-foreground">{img.noise_label || 'Low'}</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-muted-foreground">Model</span>
+                        <span className="font-semibold text-foreground truncate" title={img.sr_model || ''}>{img.sr_model || '—'}</span>
+                      </div>
+                      <div className="flex flex-col">
+                        <span className="text-muted-foreground">Time</span>
+                        <span className="font-semibold text-foreground">
+                          {typeof img.processing_ms === 'number' ? `${(img.processing_ms / 1000).toFixed(1)} s` : '—'}
+                        </span>
                       </div>
                     </div>
                   </div>

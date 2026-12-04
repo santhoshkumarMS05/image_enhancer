@@ -1,39 +1,31 @@
 """
-Visionexa AI — Intelligent Image Enhancement Engine v3.0
+Visionexa — Intelligent Image Enhancement Engine v4.0
 =========================================================
-Pure OpenCV + PIL + NumPy pipeline. No external API keys needed.
+Hybrid pipeline: deep-learning models for the hard parts, classic OpenCV for
+controllable, region-aware finishing. Runs fully local on CPU (no API keys).
 
-DESIGN PHILOSOPHY (v3.0) — "Portrait-First, Region-Aware":
-  ┌─ FACE REGION ──────────────────────────────────────────────┐
-  │  • Portrait bilateral smoothing (skin texture cleanup)     │
-  │  • NO sharpening on face — it makes skin look rough        │
-  │  • NO brightness on face — it washes out facial contrast   │
-  │  • NO detailEnhance on face — it amplifies pores/wrinkles  │
-  └────────────────────────────────────────────────────────────┘
-  ┌─ BACKGROUND / CLOTHING REGION ──────────────────────────────┐
-  │  • Very light bilateral clean                               │
-  │  • Detail enhancement OK (clothes/textures look crisper)   │
-  │  • Brightness: only 1/10 level if truly dark background    │
-  │  • Contrast: very conservative CLAHE                       │
-  │  • Dark clothing (black/grey) must STAY dark               │
-  └────────────────────────────────────────────────────────────┘
+PIPELINE
+  1. Analyze      — blur, noise, resolution, brightness, contrast, colour, faces
+  2. Upscale      — Real-ESRGAN (compact, x4v3 + denoise blend) via spandrel;
+                    scale 1x–2x chosen from image size + blur score
+  3. Restore faces— GFPGAN v1.4 (YuNet detection + FFHQ alignment); detail from
+                    GFPGAN, colour from the original (keeps identity / eye colour)
+  4. Segment      — U²-Net human segmentation (rembg); Haar-rectangle fallback
+  5. Finish       — structure-protected smoothing (edges / facial features are
+                    masked out), background detail + exposure curve, face clarity
+  6. Blend        — 80% enhanced + 20% pre-finish image for authenticity
 
-Core Rules:
-  1. DETECT faces → create inverted mask for background
-  2. Process face region with portrait bilateral only
-  3. Process background separately with detail + mild contrast
-  4. Recombine using the masks
-  5. Brightness: max 1/10 strength, only "Very Dark" + histogram confirmed
-  6. No global sharpening ever — only background if truly blurry
-  7. Final blend with original at 80% to preserve authenticity
+Every model has a fallback (Lanczos / Haar / skip), so the app never crashes
+if weights are missing.
 
 Enhancement Modes:
   - natural  : 0.25 strength
   - balanced : 0.50 strength
-  - strong   : 0.75 strength (NOT 1.0 — always leave headroom)
+  - strong   : 0.75 strength
 """
 
 import os
+import time
 import cv2
 import numpy as np
 from PIL import Image, ImageEnhance
@@ -201,29 +193,79 @@ class ImageEnhancer:
         "strong":   0.75,
     }
 
+    def __init__(self, super_resolver=None, segmenter=None, face_restorer=None):
+        """
+        super_resolver : models.SuperResolver (Real-ESRGAN) or None -> Lanczos
+        segmenter      : models.Segmenter (U²-Net) or None -> Haar rectangle mask
+        face_restorer  : models.FaceRestorer (GFPGAN) or None -> no face restoration
+        All are created once in app.py and passed in.
+        """
+        self.super_resolver = super_resolver
+        self.segmenter = segmenter
+        self.face_restorer = face_restorer
+
     def enhance(self, image_path: str, output_path: str, analysis: dict, mode: str = "balanced") -> dict:
         strength = self.MODES.get(mode, 0.50)
         enhancements_applied = []
+        timings = {}
 
         img = cv2.imread(image_path)
         if img is None:
             return {"enhancements": [], "error": "Could not read image"}
+        input_img = img
 
-        # ── Always Upscale 2x at the start (Lanczos) ──
-        img = self._upscale(img, 2)
+        # ── Upscale (Real-ESRGAN, Lanczos fallback) — scale depends on size + blur ──
+        #   ≤ 640 px     → 2x
+        #   641–1200 px  → 1.25x (clear) … 2x (very blurry), model input ≤ 960 px
+        #   > 1200 px    → no upscaling, filters only
+        up_scale, up_max_input, skip_reason, use_model = self._upscale_plan(input_img, analysis)
+        if skip_reason:
+            img = input_img.copy()
+            sr_info = {"model": "None (filters only)", "ran": False, "scale": 1, "time_ms": 0}
+        else:
+            img, sr_info = self._upscale(img, up_scale, up_max_input, use_model)
+        timings["sr"] = sr_info["time_ms"]
+        sr_model = sr_info["model"]
+        sr_ran = bool(sr_info.get("ran", False))
         original = img.copy()
-        enhancements_applied.append("Upscaled 2x (Lanczos)")
+        if img.shape[:2] == input_img.shape[:2]:
+            enhancements_applied.append(f"Upscaling skipped ({skip_reason or 'already high resolution'})")
+        else:
+            enhancements_applied.append(f"Upscaled {up_scale:g}x ({sr_model})")
 
-        # Scale face regions coordinates by 2x to match upscaled resolution
+        # Scale face region coordinates to match the (possibly) upscaled resolution
+        sx = img.shape[1] / input_img.shape[1]
+        sy = img.shape[0] / input_img.shape[0]
         face_regions = analysis.get("faces", {}).get("regions", [])
         scaled_faces = []
         for face in face_regions:
             scaled_faces.append({
-                "x": face["x"] * 2,
-                "y": face["y"] * 2,
-                "w": face["w"] * 2,
-                "h": face["h"] * 2
+                "x": int(face["x"] * sx),
+                "y": int(face["y"] * sy),
+                "w": int(face["w"] * sx),
+                "h": int(face["h"] * sy)
             })
+
+        # GAN SR over-draws eye/lip outlines ("eyeliner" look). On faces, blend
+        # 40% of a plain Lanczos upscale back in — sharper than input, still natural.
+        if sr_ran and scaled_faces:
+            img = self._soften_sr_on_faces(img, input_img, scaled_faces, plain_weight=0.4)
+            original = img.copy()
+
+        # ── 1b. FACE RESTORATION (GFPGAN v1.4) ────────────
+        face_mask = np.zeros(img.shape[:2], dtype=np.float32)
+        face_restoration = "None"
+        faces_restored = 0
+        t_fr = time.perf_counter()
+        if self.face_restorer is not None:
+            img, fr_info, face_mask = self.face_restorer.restore(img)
+            face_restoration = fr_info["model"]
+            faces_restored = fr_info["faces"]
+            if faces_restored:
+                original = img.copy()
+                enhancements_applied.append(
+                    f"Face Restoration ({face_restoration}, {faces_restored} face{'s' if faces_restored > 1 else ''})")
+        timings["face_restore"] = int((time.perf_counter() - t_fr) * 1000)
 
         noise_label  = analysis.get("noise", {}).get("label", "")
         blur_label   = analysis.get("blur", {}).get("label", "")
@@ -260,20 +302,39 @@ class ImageEnhancer:
         # ── Masks ─────────────────────────────────────────
         # person_mask covers: face + body + hands + hair + clothing (soft for smoothing)
         # bg_mask covers true background only (tight to protect clothing/face from bleed)
-        person_mask, person_mask_tight = self._build_person_masks(img.shape, filtered_faces)
+        # U²-Net runs on the (smaller) input image; mask is resized to the upscaled size.
+        seg_mask = None
+        t_seg = time.perf_counter()
+        if self.segmenter is not None:
+            seg_mask = self.segmenter.subject_mask(input_img, out_shape=img.shape[:2])
+        timings["segmentation"] = int((time.perf_counter() - t_seg) * 1000)
+        segmentation = "U²-Net" if seg_mask is not None else "Haar fallback"
+
+        person_mask, person_mask_tight = self._build_person_masks(img.shape, filtered_faces, seg_mask)
         bg_mask     = 1.0 - person_mask_tight
 
+        # Structure protection: eyes, brows, lips, nostrils, jawline and hair
+        # strands (strong edges) are kept out of all smoothing below, so only
+        # flat skin / fabric texture gets smoothed and face shape is preserved.
+        protect = 1.0 - 0.85 * self._structure_mask(img)
+        # GFPGAN-restored faces are already clean: keep the old smoothing off them
+        protect = protect * (1.0 - face_mask)
+
         # ── 2. Global light denoise (very conservative) ───
-        img = self._global_denoise(img, noise_label)
-        enhancements_applied.append("Light Cleanup")
+        # Real-ESRGAN already removes noise; a second pass gives a plastic look.
+        if not sr_ran:
+            img = self._global_denoise(img, noise_label)
+            enhancements_applied.append("Light Cleanup")
 
         # ── 3. PERSON: Broad smooth over the whole subject ─
-        img = self._smooth_person(img, person_mask, smoothing_strength, avg_face_w)
+        img = self._smooth_person(img, person_mask * protect, smoothing_strength, avg_face_w)
         if len(filtered_faces) > 0:
             if is_group_photo:
                 enhancements_applied.append(f"Group Person Smoothing ({len(filtered_faces)} faces — gentle)")
             else:
                 enhancements_applied.append(f"Person Smoothing ({len(filtered_faces)} face{'s' if len(filtered_faces) > 1 else ''})")
+        elif seg_mask is not None:
+            enhancements_applied.append("Subject Smoothing (U²-Net mask)")
         else:
             enhancements_applied.append("Subject Smoothing (center region)")
 
@@ -282,13 +343,13 @@ class ImageEnhancer:
         # Restrict skin mask to the main person region only
         skin_mask = skin_mask * person_mask
         if skin_mask.max() > 0:
-            img = self._smooth_skin(img, skin_mask, smoothing_strength, avg_face_w)
+            img = self._smooth_skin(img, skin_mask * protect, smoothing_strength, avg_face_w)
             enhancements_applied.append("Skin Smoothing (neck / arms / hands)")
 
         # ── 3c. CLOTHING: Soften shirt/dress texture ───────
         clothing_mask = np.clip(person_mask - skin_mask * 0.8, 0.0, 1.0).astype(np.float32)
         if clothing_mask.max() > 0:
-            img = self._soften_clothing(img, clothing_mask, smoothing_strength)
+            img = self._soften_clothing(img, clothing_mask * protect, smoothing_strength)
             enhancements_applied.append("Clothing Texture Softened")
 
         # ── 4. BACKGROUND: Detail enhancement ONLY ─────────
@@ -311,6 +372,12 @@ class ImageEnhancer:
             img = self._subtle_color(img, strength)
             enhancements_applied.append("Subtle Color Boost")
 
+        # ── 7b. FACE STRUCTURE: light clarity on faces ────
+        clarity_mask = face_mask if face_mask.max() > 0 else self._face_ellipse_mask(img.shape, filtered_faces)
+        if clarity_mask.max() > 0:
+            img = self._face_clarity(img, clarity_mask, strength, avg_face_w)
+            enhancements_applied.append("Face Structure (clarity)")
+
         # ── 8. Final blend with original ──────────────────
         if original.shape[:2] != img.shape[:2]:
             original = cv2.resize(original, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LANCZOS4)
@@ -325,22 +392,35 @@ class ImageEnhancer:
         else:
             cv2.imwrite(output_path, img)
 
-        return {"enhancements": enhancements_applied, "mode": mode}
+        return {
+            "enhancements": enhancements_applied,
+            "mode": mode,
+            "sr_model": sr_model,
+            "sr_ran": sr_ran,
+            "segmentation": segmentation,
+            "face_restoration": face_restoration,
+            "faces_restored": faces_restored,
+            "timings_ms": timings,
+        }
 
     # ═══════════════════════════════════════════════════════
     #  MASK HELPERS
     # ═══════════════════════════════════════════════════════
 
-    def _build_person_masks(self, shape: tuple, face_regions: list) -> tuple:
+    def _build_person_masks(self, shape: tuple, face_regions: list, seg_mask: np.ndarray = None) -> tuple:
         """
-        Build soft and tight person masks from face detections.
+        Build soft and tight person masks.
+        - Primary: U²-Net segmentation mask (seg_mask, float 0–1, same H×W).
+        - Fallback: rectangle grown from Haar faces, or a centre ellipse.
         - Soft mask (heavily blurred) is used for smoothing to blend details invisibly.
         - Tight mask (slightly blurred) is used to protect the person from background exposure/brightness edits.
         """
         h, w = shape[:2]
         mask_base = np.zeros((h, w), dtype=np.float32)
 
-        if len(face_regions) > 0:
+        if seg_mask is not None and seg_mask.shape[:2] == (h, w):
+            mask_base = seg_mask.astype(np.float32)
+        elif len(face_regions) > 0:
             for face in face_regions:
                 fx, fy, fw, fh = face["x"], face["y"], face["w"], face["h"]
 
@@ -382,9 +462,105 @@ class ImageEnhancer:
     #  PROCESSING FUNCTIONS
     # ═══════════════════════════════════════════════════════
 
-    def _upscale(self, img: np.ndarray, scale: int) -> np.ndarray:
+    SR_MAX_INPUT = 640      # images up to this size are always upscaled 2x
+    MID_MAX_INPUT = 960     # model input cap for 641–1200 px images (keeps detail)
+    UPSCALE_LIMIT = 1200    # above this, never upscale
+    CLEAR_BLUR_SCORE = 300  # Laplacian variance ≥ this = clear → Lanczos, not GAN SR
+
+    def _upscale_plan(self, img: np.ndarray, analysis: dict):
+        """
+        Returns (scale, max_model_input, skip_reason, use_model).
+        skip_reason is None when the image should be upscaled.
+        use_model=False → plain Lanczos (clear images: GAN SR would wipe fine
+        texture such as fabric weave, treating it as noise).
+        For 641–1200 px the scale follows the blur score (Laplacian variance):
+            ≤ 50  (High Blur)  → 2.0x
+            300+  (clear)      → 1.25x
+            in between         → log-interpolated
+        """
+        longest = max(img.shape[:2])
+        sr = self.super_resolver
+        sr_max = sr.MAX_SR_INPUT if sr is not None else self.SR_MAX_INPUT
+        up_limit = sr.UPSCALE_LIMIT if sr is not None else self.UPSCALE_LIMIT
+        if longest > up_limit:
+            return 1.0, None, "already high resolution", False
+        if longest <= sr_max:
+            return 2.0, sr_max, None, True
+        score = float(analysis.get("blur", {}).get("score", 0.0) or 0.0)
+        t = np.clip(np.log(max(score, 1e-6) / 50.0) / np.log(300.0 / 50.0), 0.0, 1.0)
+        scale = round(float(2.0 - 0.75 * t), 2)
+        return scale, self.MID_MAX_INPUT, None, score < self.CLEAR_BLUR_SCORE
+
+    def _soften_sr_on_faces(self, sr_img: np.ndarray, input_img: np.ndarray,
+                            faces: list, plain_weight: float = 0.4) -> np.ndarray:
+        """Blend a Lanczos upscale into the SR result inside feathered face ellipses."""
+        h, w = sr_img.shape[:2]
+        plain = cv2.resize(input_img, (w, h), interpolation=cv2.INTER_LANCZOS4)
+        m = np.zeros((h, w), dtype=np.float32)
+        for f in faces:
+            cx, cy = f["x"] + f["w"] // 2, f["y"] + f["h"] // 2
+            axes = (int(f["w"] * 0.65), int(f["h"] * 0.80))
+            cv2.ellipse(m, (cx, cy), axes, 0, 0, 360, 1.0, -1)
+        k = max(15, (int(np.mean([f["w"] for f in faces]) // 4)) | 1)
+        m = cv2.GaussianBlur(m, (k, k), 0) * plain_weight
+        return self._blend_with_mask(sr_img, plain, m)
+
+    def _face_ellipse_mask(self, shape: tuple, faces: list) -> np.ndarray:
+        """Feathered ellipses over Haar face boxes (used when GFPGAN did not run)."""
+        h, w = shape[:2]
+        m = np.zeros((h, w), dtype=np.float32)
+        if not faces:
+            return m
+        for f in faces:
+            cx, cy = f["x"] + f["w"] // 2, f["y"] + f["h"] // 2
+            cv2.ellipse(m, (cx, cy), (int(f["w"] * 0.55), int(f["h"] * 0.70)), 0, 0, 360, 1.0, -1)
+        k = max(15, (int(np.mean([f["w"] for f in faces]) // 4)) | 1)
+        return cv2.GaussianBlur(m, (k, k), 0)
+
+    def _face_clarity(self, img: np.ndarray, mask: np.ndarray, strength: float,
+                      face_w: float = 0.0) -> np.ndarray:
+        """
+        Light local-contrast boost on the L channel (unsharp mask with a medium
+        radius): defines eyes, brows, nose and jawline without sharpening noise
+        or changing colour. natural 0.28 / balanced 0.35 / strong 0.43.
+        """
+        amount = 0.20 + 0.30 * strength
+        sigma = max(1.5, (face_w / 60.0) if face_w > 0 else min(img.shape[:2]) / 400.0)
+        lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+        l = lab[:, :, 0].astype(np.float32)
+        detail = l - cv2.GaussianBlur(l, (0, 0), sigmaX=sigma)
+        lab[:, :, 0] = np.clip(l + amount * detail * mask, 0, 255).astype(np.uint8)
+        return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+    def _structure_mask(self, img: np.ndarray) -> np.ndarray:
+        """
+        0..1 map of strong edges (facial features, hair strands, outlines).
+        Fine skin texture / pores have small gradients and stay near 0.
+        """
         h, w = img.shape[:2]
-        return cv2.resize(img, (w * scale, h * scale), interpolation=cv2.INTER_LANCZOS4)
+        l = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)[:, :, 0].astype(np.float32)
+        k = max(3, (min(h, w) // 400) | 1)
+        l = cv2.GaussianBlur(l, (k, k), 0)
+        gx = cv2.Sobel(l, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(l, cv2.CV_32F, 0, 1, ksize=3)
+        mag = cv2.magnitude(gx, gy)
+        lo, hi = np.percentile(mag, 60), np.percentile(mag, 95)
+        m = np.clip((mag - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+        k2 = max(3, (min(h, w) // 300) | 1)
+        m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k2, k2)))
+        m = cv2.GaussianBlur(m, (2 * k2 + 1, 2 * k2 + 1), 0)
+        return np.clip(m, 0.0, 1.0).astype(np.float32)
+
+    def _upscale(self, img: np.ndarray, scale: float, max_input: int = None, use_model: bool = True) -> tuple:
+        """Returns (upscaled_img, info) — info = {"model": ..., "ran": bool, "time_ms": ...}."""
+        if self.super_resolver is not None and use_model:
+            return self.super_resolver.upscale(img, scale=scale, max_input=max_input)
+        t0 = time.perf_counter()
+        h, w = img.shape[:2]
+        out = cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))),
+                         interpolation=cv2.INTER_LANCZOS4)
+        return out, {"model": "Lanczos", "ran": False, "scale": scale,
+                     "time_ms": int((time.perf_counter() - t0) * 1000)}
 
     def _global_denoise(self, img: np.ndarray, noise_label: str) -> np.ndarray:
         """
@@ -419,11 +595,11 @@ class ImageEnhancer:
             d1, d2 = 7, 9
 
         # Pass 1 — light cleanup on luminance only
-        sigma1 = int(30 + 20 * strength)   # 30 to 45
+        sigma1 = int(20 + 15 * strength)   # 21 to 31
         l1 = cv2.bilateralFilter(l, d=d1, sigmaColor=sigma1, sigmaSpace=sigma1)
 
         # Pass 2 — portrait-quality smooth on luminance only
-        sigma2 = int(45 + 25 * strength)   # 45 to 64
+        sigma2 = int(30 + 20 * strength)   # 32 to 45
         l2 = cv2.bilateralFilter(l1, d=d2, sigmaColor=sigma2, sigmaSpace=sigma2)
 
         # Reconstruct with ORIGINAL color channels
@@ -431,8 +607,8 @@ class ImageEnhancer:
         smoothed = cv2.cvtColor(lab_smoothed, cv2.COLOR_LAB2BGR)
 
         # Cap mask opacity to preserve natural skin pores and realistic texture
-        blend_limit = 0.55 + 0.33 * (strength - 0.25)
-        blend_limit = np.clip(blend_limit, 0.50, 0.80)
+        blend_limit = 0.40 + 0.33 * (strength - 0.25)
+        blend_limit = np.clip(blend_limit, 0.35, 0.65)
         capped_mask = person_mask * blend_limit
 
         return self._blend_with_mask(img, smoothed, capped_mask)
@@ -484,7 +660,7 @@ class ImageEnhancer:
         else:
             d_skin = 11
 
-        sigma = int(55 + 25 * strength)   # 55 to 74
+        sigma = int(35 + 20 * strength)   # 37 to 50
         l_smooth = cv2.bilateralFilter(l, d=d_skin, sigmaColor=sigma, sigmaSpace=sigma)
 
         # Reconstruct with original A and B — color is 100% preserved
@@ -492,8 +668,8 @@ class ImageEnhancer:
         smoothed = cv2.cvtColor(lab_smooth, cv2.COLOR_LAB2BGR)
 
         # Cap mask opacity to preserve natural skin pores and realistic texture
-        blend_limit = 0.55 + 0.33 * (strength - 0.25)
-        blend_limit = np.clip(blend_limit, 0.50, 0.80)
+        blend_limit = 0.40 + 0.33 * (strength - 0.25)
+        blend_limit = np.clip(blend_limit, 0.35, 0.65)
         capped_mask = skin_mask * blend_limit
 
         return self._blend_with_mask(img, smoothed, capped_mask)
@@ -521,7 +697,7 @@ class ImageEnhancer:
         softened = cv2.cvtColor(lab_soft, cv2.COLOR_LAB2BGR)
 
         # Cap opacity for clothing softening to keep natural shadows and structure
-        blend_limit = 0.60 + 0.20 * strength  # 0.65 to 0.75
+        blend_limit = 0.45 + 0.20 * strength  # 0.47 to 0.60
         capped_mask = clothing_mask * blend_limit
 
         return self._blend_with_mask(img, softened, capped_mask)
@@ -583,31 +759,6 @@ class ImageEnhancer:
         # Blend using the background mask
         return self._blend_with_mask(img, enhanced_img, bg_mask)
 
-        # ── 7. Color — subtle, background-biased ──────────
-        color_label = analysis.get("color", {}).get("label", "")
-        if color_label == "Dull":
-            img = self._subtle_color(img, strength)
-            enhancements_applied.append("Subtle Color Boost")
-
-        # ── 8. Final blend with original ──────────────────
-        # 75% enhanced, 25% original → preserves authenticity
-        if original.shape[:2] != img.shape[:2]:
-            original = cv2.resize(original, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_LANCZOS4)
-        img = cv2.addWeighted(img, 0.80, original, 0.20, 0)
-
-        # ── Save ──────────────────────────────────────────
-        ext = os.path.splitext(output_path)[1].lower()
-        if ext in (".jpg", ".jpeg"):
-            cv2.imwrite(output_path, img, [cv2.IMWRITE_JPEG_QUALITY, 95])
-        elif ext == ".png":
-            cv2.imwrite(output_path, img, [cv2.IMWRITE_PNG_COMPRESSION, 3])
-        else:
-            cv2.imwrite(output_path, img)
-
-        return {"enhancements": enhancements_applied, "mode": mode}
-
-
-
     def _subtle_color(self, img: np.ndarray, strength: float) -> np.ndarray:
         """Very subtle global color vibrance boost using PIL."""
         img_rgb  = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
@@ -644,7 +795,7 @@ class RecommendationEngine:
             tips.append("Edge-preserving denoise applied")
 
         if res_quality == "Low Quality":
-            tips.append("Image upscaled 2x (Lanczos)")
+            tips.append("Image upscaled (up to 2x, based on blur)")
 
         if brightness_label == "Very Dark" and exposure == "Underexposed":
             tips.append("Minimal brightness lift applied to background only")
@@ -669,19 +820,42 @@ class RecommendationEngine:
 #  CONVENIENCE: FULL PIPELINE
 # ═══════════════════════════════════════════════════════════
 
-def process_image(image_path: str, output_path: str, mode: str = "balanced") -> dict:
-    """Full pipeline: analyze → recommend → enhance."""
+def process_image(image_path: str, output_path: str, mode: str = "balanced", enhancer: ImageEnhancer = None) -> dict:
+    """
+    Full pipeline: analyze → recommend → enhance.
+    Pass a shared `enhancer` (built once with the models) from app.py;
+    without one, a model-free enhancer (Lanczos + Haar) is used.
+    """
+    t_total = time.perf_counter()
     analyzer    = ImageAnalyzer()
-    enhancer    = ImageEnhancer()
+    enhancer    = enhancer or ImageEnhancer()
     recommender = RecommendationEngine()
 
+    t0 = time.perf_counter()
     analysis        = analyzer.analyze(image_path)
+    analysis_ms     = int((time.perf_counter() - t0) * 1000)
     recommendations = recommender.recommend(analysis)
     result          = enhancer.enhance(image_path, output_path, analysis, mode)
+
+    # Real-ESRGAN replaces the global bilateral cleanup — keep the tips truthful
+    if result.get("sr_ran", False):
+        recommendations = [
+            "Noise and blur cleaned by Real-ESRGAN" if t.startswith("Light global cleanup") else t
+            for t in recommendations
+        ]
+
+    timings = {"analysis": analysis_ms}
+    timings.update(result.get("timings_ms", {}))
+    timings["total"] = int((time.perf_counter() - t_total) * 1000)
 
     return {
         "analysis":        analysis,
         "recommendations": recommendations,
         "enhancements":    result.get("enhancements", []),
         "mode":            mode,
+        "sr_model":        result.get("sr_model", "Lanczos"),
+        "segmentation":    result.get("segmentation", "Haar fallback"),
+        "face_restoration": result.get("face_restoration", "None"),
+        "faces_restored":  result.get("faces_restored", 0),
+        "timings_ms":      timings,
     }

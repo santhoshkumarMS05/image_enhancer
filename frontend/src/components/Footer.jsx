@@ -1,11 +1,9 @@
 import React from 'react';
-import logo1 from '../assets/logo2.png';
+import logo1 from '../assets/logo2.webp';
 
-const TwitterIcon = () => (
-  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M24 4.557c-.883.392-1.832.656-2.828.775 1.017-.609 1.798-1.574 2.165-2.724-.951.564-2.005.974-3.127 1.195-.897-.957-2.178-1.555-3.594-1.555-3.179 0-5.515 2.966-4.797 6.045-4.091-.205-7.719-2.165-10.148-5.144-1.29 2.213-.669 5.108 1.523 6.574-.806-.026-1.566-.247-2.229-.616-.054 2.281 1.581 4.415 3.949 4.89-.693.188-1.452.232-2.224.084.626 1.956 2.444 3.379 4.6 3.419-2.07 1.623-4.678 2.348-7.29 2.04 2.179 1.397 4.768 2.212 7.548 2.212 9.142 0 14.307-7.721 13.995-14.646.962-.695 1.797-1.562 2.457-2.549z"/>
-  </svg>
-);
+// Your profile links — an icon is shown only when its URL is set.
+const GITHUB_URL = 'https://github.com/santhoshkumarMS05/image_enhancer';
+const LINKEDIN_URL = 'https://www.linkedin.com/in/santhosh-kumar-ms/';
 
 const GithubIcon = () => (
   <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -27,66 +25,59 @@ export default function Footer() {
           <div className="md:col-span-2">
             <div className="flex items-center gap-3 mb-4">
               <div className="h-10 flex items-center justify-center">
-                <img src={logo1} alt="Visionexa AI Logo" className="h-full w-auto object-contain drop-shadow-md" />
+                <img src={logo1} alt="Visionexa logo" className="h-full w-auto object-contain drop-shadow-md" />
               </div>
               <div>
                 <p className="text-xl font-black tracking-tight text-foreground">
-                  Visionexa <span className="text-accent drop-shadow-[0_0_8px_rgba(236,72,153,0.5)]">AI</span>
+                  Visionexa
                 </p>
               </div>
             </div>
             <p className="text-muted-foreground text-sm max-w-sm">
-              The premier platform for AI-powered image restoration, upscaling, and noise reduction. Built for professionals, easy for everyone.
+              AI photo enhancement for people: Real-ESRGAN super-resolution, GFPGAN face restoration and U²-Net segmentation, running locally.
             </p>
           </div>
           
-          <nav aria-label="Footer features navigation">
+          <div>
             <h3 className="font-semibold text-foreground mb-4">Features</h3>
             <ul className="space-y-2 text-sm text-muted-foreground" role="list">
-              <li><a href="#" className="hover:text-accent transition-colors focus-visible:text-accent">AI Upscaling</a></li>
-              <li><a href="#" className="hover:text-accent transition-colors focus-visible:text-accent">Denoising</a></li>
-              <li><a href="#" className="hover:text-accent transition-colors focus-visible:text-accent">Blur Removal</a></li>
-              <li><a href="#" className="hover:text-accent transition-colors focus-visible:text-accent">Color Restoration</a></li>
+              <li>AI Super-Resolution</li>
+              <li>Face Restoration</li>
+              <li>Person Segmentation</li>
+              <li>Colour &amp; Exposure</li>
             </ul>
-          </nav>
+          </div>
           
           <div>
             <h3 className="font-semibold text-foreground mb-4">Connect</h3>
             <div className="flex gap-4" role="list">
-              <a
-                href="#"
+              {GITHUB_URL && <a
+                href={GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 role="listitem"
-                aria-label="Follow Visionexa AI on Twitter"
-                className="w-10 h-10 rounded-full bg-muted flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-white transition-all"
-              >
-                <TwitterIcon />
-              </a>
-              <a
-                href="#"
-                role="listitem"
-                aria-label="View Visionexa AI on GitHub"
+                aria-label="View Visionexa on GitHub"
                 className="w-10 h-10 rounded-full bg-muted flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-white transition-all"
               >
                 <GithubIcon />
-              </a>
-              <a
-                href="#"
+              </a>}
+              {LINKEDIN_URL && <a
+                href={LINKEDIN_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 role="listitem"
-                aria-label="Connect with Visionexa AI on LinkedIn"
+                aria-label="Connect on LinkedIn"
                 className="w-10 h-10 rounded-full bg-muted flex items-center justify-center text-muted-foreground hover:bg-accent hover:text-white transition-all"
               >
                 <LinkedinIcon />
-              </a>
+              </a>}
             </div>
           </div>
         </div>
         
         <div className="border-t border-card-border mt-12 pt-8 flex flex-col md:flex-row items-center justify-between text-xs text-muted-foreground">
-          <p>© 2026 Visionexa AI. All rights reserved.</p>
-          <nav aria-label="Legal navigation" className="flex gap-4 mt-4 md:mt-0">
-            <a href="#" className="hover:text-foreground transition-colors">Privacy Policy</a>
-            <a href="#" className="hover:text-foreground transition-colors">Terms of Service</a>
-          </nav>
+          <p>© 2026 Visionexa. All rights reserved.</p>
+          <p className="mt-4 md:mt-0">Built with Real-ESRGAN · GFPGAN · U²-Net</p>
         </div>
       </div>
     </footer>

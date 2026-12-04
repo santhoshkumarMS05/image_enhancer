@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Mail, Lock, User as UserIcon, Sparkles } from 'lucide-react';
-import hero9 from '../assets/hero13.jpg';
+import hero9 from '../assets/hero13.webp';
 
 // Utility: visually hidden but accessible to screen readers
 const srOnly = {
@@ -149,13 +149,13 @@ export default function AuthModal({ isOpen, onClose, apiBase, onLogin }) {
               <h2 className="text-3xl font-bold text-foreground mb-4">
                 Unlock the power of <span className="text-accent">AI Enhancement</span>
               </h2>
-              <p className="text-muted-foreground">Join thousands of professionals restoring and upscaling images with incredible precision.</p>
+              <p className="text-muted-foreground">Create an account to keep a history of every photo you enhance.</p>
             </div>
             
             <div className="relative z-10 w-full h-48 rounded-xl overflow-hidden shadow-lg border border-card-border group">
               <div className="absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.1)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.1)_1px,transparent_1px)] bg-[size:20px_20px] mix-blend-overlay opacity-30 z-10 pointer-events-none" aria-hidden="true" />
               <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent z-10" aria-hidden="true" />
-              <img src={hero9} alt="AI-enhanced abstract image showcasing upscaling quality" className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" />
+              <img src={hero9} loading="lazy" decoding="async" alt="AI-enhanced abstract image showcasing upscaling quality" className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" />
             </div>
           </div>
 

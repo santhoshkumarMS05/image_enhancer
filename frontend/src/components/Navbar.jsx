@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { useTheme } from './ThemeContext';
 import { Sun, Moon, Monitor, UploadCloud, User, LogOut, FileImage, Sparkles } from 'lucide-react';
-import logo1 from '../assets/logo2.png';
+import logo1 from '../assets/logo2.webp';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -88,7 +88,7 @@ export default function Navbar({
       <div className={cn(
         "max-w-7xl mx-auto px-6 h-16 flex items-center justify-between transition-all duration-200",
         isScrolled 
-          ? "bg-background/70 backdrop-blur-2xl border border-white/10 shadow-2xl rounded-2xl" 
+          ? "bg-background/70 backdrop-blur-md border border-white/10 shadow-2xl rounded-2xl" 
           : "bg-transparent border-transparent"
       )}>
         
@@ -99,11 +99,11 @@ export default function Navbar({
           aria-label="Go to Dashboard"
         >
           <div className="h-10 flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
-            <img src={logo1} alt="Visionexa AI Logo" className="h-full w-auto object-contain drop-shadow-md" />
+            <img src={logo1} alt="Visionexa logo" className="h-full w-auto object-contain drop-shadow-md" />
           </div>
           <div className="hidden sm:block">
             <h1 className="text-xl font-black tracking-tight text-foreground">
-              Visionexa <span className="text-accent drop-shadow-[0_0_8px_rgba(236,72,153,0.5)]">AI</span>
+              Visionexa
             </h1>
           </div>
         </button>

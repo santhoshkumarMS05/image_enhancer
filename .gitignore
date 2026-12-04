@@ -61,3 +61,18 @@ credentials/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Model weights (download per README)
+backend/weights/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# User uploads / generated outputs (runtime data, not source)
+backend/uploads/
+backend/enhanced/
+
+# Evaluation data (Set14 download + personal photos) and generated outputs
+backend/eval/data/
+backend/eval/results/outputs/

@@ -133,6 +133,11 @@ function App() {
                       recommendations={uploadResult.recommendations}
                       enhancementsApplied={uploadResult.enhancementsApplied}
                       enhancementMode={uploadResult.enhancementMode}
+                      srModel={uploadResult.srModel}
+                      segmentation={uploadResult.segmentation}
+                      faceRestoration={uploadResult.faceRestoration}
+                      facesRestored={uploadResult.facesRestored}
+                      timingsMs={uploadResult.timingsMs}
                     />
                   )}
                   {uploadResult.type === 'success' && uploadResult.originalUrl && (

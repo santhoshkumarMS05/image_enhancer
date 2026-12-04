@@ -122,6 +122,11 @@ export default function UploadSection({ apiBase, onSuccess, token }) {
             recommendations: data.image.recommendations,
             enhancementsApplied: data.image.enhancements_applied,
             enhancementMode: data.image.enhancement_mode,
+            srModel: data.image.sr_model,
+            segmentation: data.image.segmentation,
+            faceRestoration: data.image.face_restoration,
+            facesRestored: data.image.faces_restored,
+            timingsMs: data.image.timings_ms,
           });
           removeFile();
           setUploading(false);
