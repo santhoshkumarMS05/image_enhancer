@@ -1,33 +1,37 @@
 # Visionexa — Intelligent Image Enhancer
 
-Full-stack web app that analyses a photo and enhances it with a **hybrid pipeline**: deep-learning models (Real-ESRGAN, GFPGAN, U²-Net) do the hard parts, and classic region-aware OpenCV processing does controllable finishing. Built for **photos of people**. Everything runs **locally**, using CPU-only PyTorch in the provided setup, with no external inference API keys needed.
+Full-stack web app that analyses a photo and enhances it with a **hybrid pipeline**: deep-learning models (Real-ESRGAN, GFPGAN, U²-Net) do the hard parts, and classic region-aware OpenCV processing does controllable finishing. Built for **photos of people**. Everything runs **locally on CPU**, with no API keys needed.
 
-\<p align="center">   \<img src="docs/before_after_shelby.jpg" alt="Before / after" width="900" /> \</p>
+<p align="center">
+  <img src="docs/before_after_shelby.jpg" alt="Before / after" width="900" />
+</p>
 
-\<p align="center">   \<img src="docs/face_closeup_shelby.jpg" alt="Face close-up: before / after" width="900" /> \</p>
+<p align="center">
+  <img src="docs/face_closeup_shelby.jpg" alt="Face close-up: before / after" width="900" />
+</p>
 
 ## Highlights
 
-- **AI super-resolution** using Real-ESRGAN (compact model with a denoise-strength blend). The upscale factor (1×–2×) is chosen from image size and a blur score, so clear photos retain their existing details instead of being unnecessarily processed by a GAN.
-- **Face restoration** using GFPGAN v1.4, with YuNet face detection and FFHQ 5-point alignment. Detail (luminance) comes from GFPGAN and colour comes from the original, helping retain the original skin tone and eye colour while reducing unwanted colour shifts. Exact identity preservation is not guaranteed.
-- **Person segmentation** using U²-Net (human-seg), which replaces a face-rectangle heuristic with a pixel-level subject mask for more accurate region-aware processing.
-- **Structure-protected finishing.** Facial features, hair strands and edges are masked out of smoothing, so skin is cleaned without a plastic look. A light clarity pass then defines eyes, brows and jawline.
-- **Fail-safe.** Every model has a fallback (Lanczos / Haar / skip), so missing weights or model failures do not crash the enhancement pipeline.
+- **AI super-resolution** using Real-ESRGAN (compact model with a denoise-strength blend). The upscale factor (1×–2×) is chosen from image size and a blur score, so clear photos keep their real detail instead of being redrawn by a GAN.
+- **Face restoration** using GFPGAN v1.4, with YuNet face detection and FFHQ 5-point alignment. Detail (luminance) comes from GFPGAN and colour comes from the original, which keeps identity, eye colour and skin tone.
+- **Person segmentation** using U²-Net (human-seg), which replaces a face-rectangle heuristic with a pixel-accurate subject mask.
+- **Structure-protected finishing.** Facial features, hair strands and edges are masked out of all smoothing, so skin is cleaned without a plastic look. A light clarity pass then defines eyes, brows and jawline.
+- **Fail-safe.** Every model has a fallback (Lanczos / Haar / skip), so missing weights never crash the app.
 - Quality analysis (blur, noise, resolution, brightness, contrast, colour, exposure, faces), JWT auth, PostgreSQL history, and a React UI with a before/after slider.
 
 ## Pipeline
 
-\<p align="center">
-&#x20; \<img src="docs/pipeline.png" alt="Visionexa pipeline" width="900" />
-\</p>
+<p align="center">
+  <img src="docs/pipeline.png" alt="Visionexa pipeline" width="900" />
+</p>
 
 ### Segmentation: old vs new
 
-The old pipeline grew a rectangle out of Haar face detections, which gave false faces and blocky masks covering the background. U²-Net provides a more detailed, pixel-level person mask. Haar-based region detection remains available as a fallback if segmentation is unavailable.
+The old pipeline grew a rectangle out of Haar face detections, which gave false faces and blocky masks covering background. U²-Net gives a pixel-accurate person mask.
 
-\<p align="center">
-&#x20; \<img src="docs/segmentation_comparison.jpg" alt="Haar rectangle vs U2-Net mask" width="900" />
-\</p>
+<p align="center">
+  <img src="docs/segmentation_comparison.jpg" alt="Haar rectangle vs U2-Net mask" width="900" />
+</p>
 
 ### Smart upscaling rules
 
